@@ -1,5 +1,5 @@
 # System Analysis Final Project
-## Experimenter Notebook Application
+## Graph-Based Experimenters' Notebook Application
 
 **Instructor:** Prof. Loke Kar Seng  
 **Group:** 4
