@@ -1,0 +1,198 @@
+@startuml 04_class_diagram
+skinparam shadowing false
+skinparam monochrome true
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam classAttributeIconSize 0
+skinparam nodesep 60
+skinparam ranksep 70
+hide circle
+
+title 04 Class Diagram - Graph-Based Experimenters' Notebook
+
+' ===== Coordinators =====
+class ExperimentService <<coordinator>> {
+  + listExperiments(projectId)
+  + getExperiment(id)
+  + createExperiment(projectId, input)
+  + editExperiment(id, changes)
+  + changeStatus(id, status: Status)
+  + branchExperiment(parentId, input)
+  + gridExperiments(parentId, grid, seeds)
+  + linkExperiment(childId, parentId)
+  + deleteExperiment(id)
+  + searchExperiments(projectId, query)
+  + exportBranch(id, format)
+  + exportTree(projectId, format)
+  + importMarkdown(projectId, files)
+}
+
+class ProjectService <<coordinator>> {
+  + listProjects()
+  + createProject(name, description, dueDate, colour, cover)
+  + editProject(id, changes)
+  + deleteProject(id)
+  + summarize(projectId)
+  - makeSlug(name)
+  - saveCover(file)
+  - removeCover(projectId)
+}
+
+' ===== Controller =====
+class StateMachine <<controller>> {
+  + canTransition(from: Status, to: Status): boolean
+  + allowedMoves(from: Status): Status[]
+}
+
+' ===== Service providers =====
+class GraphSearchEngine <<service provider>> {
+  + search(experiments, query): hits
+  - matchesKeyword(node, keyword): boolean
+  - applyFilters(node, filters): boolean
+  - sortHits(hits, order)
+  - snippet(node, keyword): string
+}
+
+class ParameterDiff <<service provider>> {
+  + diff(parent: ExperimentNode, child: ExperimentNode): Map<string, ParamSource>
+}
+
+' ===== Structurers =====
+class GraphStore <<structurer>> {
+  + loadGraph(projectId): ExperimentGraph
+  + insertExperiment(node: ExperimentNode)
+  + updateExperiment(node: ExperimentNode)
+  + deleteExperiment(id)
+  + deleteProject(projectId)
+  + reserveNextCode(projectId): string
+  - syncFiles(projectId)
+}
+
+class ExperimentGraph <<structurer>> {
+  + nodes: Map<string, ExperimentNode>
+  + edges: parent-child links
+  + getById(id): ExperimentNode
+  + descendants(id): ExperimentNode[]
+  + ancestors(id): ExperimentNode[]
+  + roots(): ExperimentNode[]
+  + link(childId, parentId)
+  + remove(id)
+}
+
+' ===== Information holder =====
+class ExperimentNode <<information holder>> {
+  + id: string
+  + code: string
+  + title: string
+  + status: Status
+  + createdAt: datetime
+  + executedAt: datetime
+  + completedAt: datetime
+  + assignee: string
+  + seed: int
+  + version: string
+  + algorithm: string
+  + notes: string
+  + progress: int
+  + parameters: Map<string, value>
+  + metrics: Map<string, number>
+  + interim: boolean
+  + tables: Table[]
+  + attachments: TextAttachment[]
+  --
+  + transitionTo(status: Status)
+  + hasMetrics(): boolean
+  + branchChild(): ExperimentNode
+  + edit(changes)
+  - validate(changes)
+}
+
+' ===== Interfacers =====
+class NodeStorageRepository <<interfacer>> {
+  + writeExperiment(projectSlug, node: ExperimentNode)
+  + readExperiments(source): ExperimentNode[]
+  + deleteExperimentFiles(projectSlug, code)
+  + deleteProjectFiles(projectSlug)
+  - checkSafeName(name)
+}
+
+class Workspace <<interfacer>> {
+  + getWorkspaceId(): string
+}
+
+class ErrorHandler <<interfacer>> {
+  + toErrorReply(error): JSON
+  + notFound(): JSON
+}
+
+' ===== Enumerations =====
+enum Status {
+  PLANNED
+  IN_PROGRESS
+  PAUSED
+  COMPLETED
+  ABANDONED
+}
+
+enum ParamSource {
+  INHERITED
+  CHANGED
+  NEW
+}
+
+' ===== Relationships (from the CRC collaborator columns) =====
+ExperimentService --> GraphStore
+ExperimentService --> ProjectService
+ExperimentService --> GraphSearchEngine
+ExperimentService --> ExperimentGraph
+ExperimentService --> ExperimentNode
+ExperimentService ..> Workspace : workspace id
+ProjectService --> GraphStore
+ProjectService ..> Workspace : workspace id
+
+GraphStore --> NodeStorageRepository
+GraphStore ..> ExperimentGraph : <<creates>>
+GraphStore --> ExperimentNode
+GraphStore --> ParameterDiff
+
+ExperimentGraph "1" o-- "0..*" ExperimentNode : contains
+ExperimentGraph ..> ExperimentNode : parent-child links
+
+ExperimentNode --> StateMachine : asks before changing status
+ExperimentNode --> Status
+StateMachine ..> Status
+ParameterDiff ..> ParamSource
+ParameterDiff ..> ExperimentNode
+
+NodeStorageRepository ..> ExperimentNode : writes .md (YAML) + .json
+NodeStorageRepository ..> ExperimentGraph
+GraphSearchEngine ..> ExperimentNode
+
+ErrorHandler ..> ExperimentService : turns errors into JSON replies
+ErrorHandler ..> ProjectService
+
+note right of ExperimentNode
+  Rules (02 UC-01/03/04, 05):
+  - title required; seed is a whole number;
+    progress 0 to 100; metric values are numbers
+  - status changes only through StateMachine
+  - transitionTo(COMPLETED) without metrics -> ABANDONED
+  - entering IN_PROGRESS: executedAt = now (first time only)
+  - entering COMPLETED: completedAt = now, progress = 100,
+    interim = false; completedAt is locked
+  - branchChild(): Planned child, copies parameters,
+    seed, version, algorithm; no results
+end note
+
+note bottom of ExperimentGraph
+  link() rejects a link that forms a cycle.
+  remove() detaches the children (they are kept).
+end note
+
+note bottom of ExperimentService
+  gridExperiments(): 1, 3 or 5 seeds;
+  rejected if no values or more than 100 runs.
+  Compare (UC-09) only loads experiments;
+  the side-by-side view is built in the UI.
+end note
+@enduml

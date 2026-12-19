@@ -1,0 +1,435 @@
+' 06 Sequence Diagrams - Graph-Based Experimenters' Notebook
+' One diagram per use case in 02_use_cases.md (UC-00 .. UC-09).
+' Classes and methods match 04_class_diagram.puml; status rules match 05_state_diagram.puml.
+
+@startuml SD-00_create_or_open_project
+skinparam shadowing false
+skinparam monochrome true
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+title SD-00 Create or open project (UC-00)
+autonumber
+actor Researcher
+boundary "Web UI" as UI
+participant ProjectService
+participant Workspace
+participant GraphStore
+
+Researcher -> UI : create new project\n(name, description, due date, colour, cover)
+UI -> ProjectService : createProject(name, description, dueDate, colour, cover)
+activate ProjectService
+ProjectService -> Workspace : getWorkspaceId()
+alt name is empty
+  ProjectService --> UI : error: name is required
+else cover is not an image or > 5 MB
+  ProjectService --> UI : error: cover rejected
+else valid
+  ProjectService -> ProjectService : makeSlug(name)
+  ProjectService -> ProjectService : saveCover(file)
+  ProjectService -> GraphStore : loadGraph(projectId)
+  GraphStore --> ProjectService : empty graph
+  ProjectService --> UI : project created
+  UI --> Researcher : show project overview
+end
+deactivate ProjectService
+
+opt 1a open an existing project
+  Researcher -> UI : open project
+  UI -> GraphStore : loadGraph(projectId)
+  GraphStore --> UI : graph with its experiments
+  UI --> Researcher : show overview
+end
+
+opt 1b delete an existing project
+  Researcher -> UI : delete project (after warning)
+  UI -> ProjectService : deleteProject(id)
+  ProjectService -> GraphStore : deleteProject(projectId)
+  ProjectService -> ProjectService : removeCover(projectId)
+  ProjectService --> UI : deleted
+end
+@enduml
+
+@startuml SD-01_create_experiment
+skinparam shadowing false
+skinparam monochrome true
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+title SD-01 Create experiment (UC-01)
+autonumber
+actor Researcher
+boundary "Web UI" as UI
+participant ExperimentService
+participant GraphStore
+participant ExperimentNode
+participant NodeStorageRepository
+
+Researcher -> UI : title, person in charge, seed, version,\nalgorithm, plan notes, parameters
+UI -> ExperimentService : createExperiment(projectId, input)
+activate ExperimentService
+alt title is empty
+  ExperimentService --> UI : error (cannot save)
+else seed is not a whole number
+  ExperimentService --> UI : error: seed rejected, nothing saved
+else valid
+  ExperimentService -> GraphStore : reserveNextCode(projectId)
+  GraphStore --> ExperimentService : "exp-011"
+  ExperimentService -> ExperimentNode ** : new ExperimentNode(code, input)\nstatus = PLANNED, createdAt = now
+  ExperimentService -> GraphStore : insertExperiment(node)
+  GraphStore -> NodeStorageRepository : writeExperiment(projectSlug, node)
+  ExperimentService --> UI : new experiment
+  UI --> Researcher : new node shown in the graph
+end
+deactivate ExperimentService
+@enduml
+
+@startuml SD-02_branch_experiment
+skinparam shadowing false
+skinparam monochrome true
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+title SD-02 Branch experiment (UC-02)
+autonumber
+actor Researcher
+boundary "Web UI" as UI
+participant ExperimentService
+participant GraphStore
+participant ExperimentGraph
+participant "parent : ExperimentNode" as Parent
+participant "child : ExperimentNode" as Child
+participant ParameterDiff
+
+Researcher -> UI : pick experiment, branch it
+UI -> ExperimentService : branchExperiment(parentId, input)
+activate ExperimentService
+ExperimentService -> GraphStore : loadGraph(projectId)
+GraphStore --> ExperimentService : graph
+ExperimentService -> ExperimentGraph : getById(parentId)
+alt parent was deleted
+  ExperimentGraph --> ExperimentService : not found
+  ExperimentService --> UI : "Experiment not found"
+else found
+  ExperimentGraph --> ExperimentService : parent
+  ExperimentService -> Parent : branchChild()
+  Parent -> Child ** : status = PLANNED, copy parameters,\nseed, version, algorithm; no results
+  Parent --> ExperimentService : child
+  ExperimentService -> Child : edit(title, changed / new parameters)
+  ExperimentService -> ExperimentGraph : link(child.id, parentId)
+  ExperimentService -> GraphStore : insertExperiment(child)
+  GraphStore -> ParameterDiff : diff(parent, child)
+  ParameterDiff --> GraphStore : INHERITED / CHANGED / NEW
+  ExperimentService --> UI : child
+  UI --> Researcher : new node under its parent
+end
+deactivate ExperimentService
+
+opt 1a grid search
+  Researcher -> UI : values per parameter, seeds (1, 3 or 5)
+  UI -> ExperimentService : gridExperiments(parentId, grid, seeds)
+  alt no values or more than 100 runs
+    ExperimentService --> UI : reason, nothing created
+  else ok
+    loop each combination x seed
+      ExperimentService -> Parent : branchChild()
+      ExperimentService -> ExperimentGraph : link(child.id, parentId)
+      ExperimentService -> GraphStore : insertExperiment(child)
+    end
+    ExperimentService --> UI : Planned branches created
+  end
+end
+
+opt 1c link under another parent
+  Researcher -> UI : link experiment under another parent
+  UI -> ExperimentService : linkExperiment(childId, parentId)
+  ExperimentService -> ExperimentGraph : link(childId, parentId)
+  alt link forms a cycle
+    ExperimentGraph --> ExperimentService : rejected
+    ExperimentService --> UI : reason, no link added
+  else ok
+    ExperimentService -> GraphStore : updateExperiment(child)
+    ExperimentService -> GraphStore : updateExperiment(parent)
+    ExperimentService --> UI : linked
+  end
+end
+@enduml
+
+@startuml SD-03_change_status
+skinparam shadowing false
+skinparam monochrome true
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+title SD-03 Change experiment status (UC-03, see 05)
+autonumber
+actor Researcher
+boundary "Web UI" as UI
+participant ExperimentService
+participant GraphStore
+participant ExperimentGraph
+participant ExperimentNode
+participant StateMachine
+
+Researcher -> UI : complete experiment (In Progress)
+UI -> ExperimentService : changeStatus(id, COMPLETED)
+activate ExperimentService
+ExperimentService -> GraphStore : loadGraph(projectId)
+ExperimentService -> ExperimentGraph : getById(id)
+alt experiment was deleted
+  ExperimentService --> UI : "Experiment not found"
+else found
+  ExperimentService -> ExperimentNode : transitionTo(COMPLETED)
+  activate ExperimentNode
+  ExperimentNode -> StateMachine : canTransition(IN_PROGRESS, COMPLETED)
+  alt move not allowed (e.g. Completed is final)
+    StateMachine --> ExperimentNode : false
+    ExperimentNode --> ExperimentService : status unchanged
+  else allowed
+    StateMachine --> ExperimentNode : true
+    ExperimentNode -> ExperimentNode : hasMetrics()
+    alt has metrics
+      ExperimentNode -> ExperimentNode : status = COMPLETED\ncompletedAt = now, progress = 100,\ninterim = false
+    else no metrics
+      ExperimentNode -> ExperimentNode : status = ABANDONED
+    end
+  end
+  deactivate ExperimentNode
+  ExperimentService -> GraphStore : updateExperiment(node)
+  ExperimentService --> UI : new status
+  UI --> Researcher : node recoloured\n(or "Marked as Abandoned: no results were\nrecorded, so this run cannot be Completed")
+end
+deactivate ExperimentService
+
+note over UI, StateMachine
+  Start, Pause, Resume, Abandon and Restart use the same calls
+  with another target status (rules in 05_state_diagram.puml).
+  The UI offers only StateMachine.allowedMoves(status).
+end note
+@enduml
+
+@startuml SD-04_edit_and_record_results
+skinparam shadowing false
+skinparam monochrome true
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+title SD-04 Edit experiment and record results (UC-04)
+autonumber
+actor Researcher
+boundary "Web UI" as UI
+participant ExperimentService
+participant GraphStore
+participant ExperimentGraph
+participant ExperimentNode
+
+Researcher -> UI : open experiment from the graph
+UI -> ExperimentService : getExperiment(id)
+ExperimentService --> UI : details and results
+Researcher -> UI : metrics, free table, text attachment,\nmetadata, parameters, notes, progress -> save
+UI -> ExperimentService : editExperiment(id, changes)
+activate ExperimentService
+ExperimentService -> GraphStore : loadGraph(projectId)
+ExperimentService -> ExperimentGraph : getById(id)
+ExperimentService -> ExperimentNode : edit(changes)
+activate ExperimentNode
+ExperimentNode -> ExperimentNode : validate(changes)
+alt title cleared
+  ExperimentNode --> ExperimentService : "title must not be empty"
+  ExperimentService --> UI : error, old values kept
+else metric value is not a number
+  ExperimentNode --> ExperimentService : rejected
+  ExperimentService --> UI : error, nothing saved
+else completedAt changed on a Completed run
+  ExperimentNode --> ExperimentService : rejected (completedAt is locked)
+  ExperimentService --> UI : error
+else valid
+  ExperimentNode --> ExperimentService : updated
+  ExperimentService -> GraphStore : updateExperiment(node)
+  ExperimentService --> UI : saved
+  UI --> Researcher : updated details
+end
+deactivate ExperimentNode
+deactivate ExperimentService
+@enduml
+
+@startuml SD-05_search
+skinparam shadowing false
+skinparam monochrome true
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+title SD-05 Search experiments (UC-05)
+autonumber
+actor Researcher
+boundary "Web UI" as UI
+participant ExperimentService
+participant GraphStore
+participant GraphSearchEngine
+
+Researcher -> UI : keyword + filters (status, person in charge,\ndate range, metric condition, parameter condition)
+UI -> ExperimentService : searchExperiments(projectId, query)
+activate ExperimentService
+ExperimentService -> GraphStore : loadGraph(projectId)
+GraphStore --> ExperimentService : graph
+ExperimentService -> GraphSearchEngine : search(experiments, query)
+activate GraphSearchEngine
+loop each experiment
+  GraphSearchEngine -> GraphSearchEngine : matchesKeyword(node, keyword)\n(titles, notes, attachments, tables; ignore case)
+  GraphSearchEngine -> GraphSearchEngine : applyFilters(node, filters)
+end
+GraphSearchEngine -> GraphSearchEngine : sortHits(hits, order)
+GraphSearchEngine -> GraphSearchEngine : snippet(node, keyword)
+GraphSearchEngine --> ExperimentService : hits
+deactivate GraphSearchEngine
+alt nothing matches
+  ExperimentService --> UI : no experiments found
+else matches
+  ExperimentService --> UI : hits with snippets
+  UI --> Researcher : list of matching experiments
+end
+deactivate ExperimentService
+@enduml
+
+@startuml SD-06_export_import
+skinparam shadowing false
+skinparam monochrome true
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+title SD-06 Export branch or tree, import .md (UC-06)
+autonumber
+actor Researcher
+boundary "Web UI" as UI
+participant ExperimentService
+participant GraphStore
+participant ExperimentGraph
+participant NodeStorageRepository
+
+Researcher -> UI : download branch of an experiment
+UI -> ExperimentService : exportBranch(id, format)
+activate ExperimentService
+ExperimentService -> GraphStore : loadGraph(projectId)
+ExperimentService -> ExperimentGraph : descendants(id)
+ExperimentGraph --> ExperimentService : experiment + all descendants
+ExperimentService -> ExperimentService : build file (CSV, JSON or Markdown)
+ExperimentService --> UI : file
+deactivate ExperimentService
+alt download fails
+  UI --> Researcher : "Download failed"
+else ok
+  UI --> Researcher : file downloaded
+end
+
+opt 1a export whole tree
+  UI -> ExperimentService : exportTree(projectId, format)
+  ExperimentService -> GraphStore : loadGraph(projectId)
+  ExperimentService -> ExperimentService : build file from every experiment
+  ExperimentService --> UI : file
+end
+
+opt 1b import .md files
+  UI -> ExperimentService : importMarkdown(projectId, files)
+  ExperimentService -> NodeStorageRepository : readExperiments(files)
+  alt one file is invalid
+    ExperimentService --> UI : names the file, imports nothing
+  else all valid
+    loop each experiment
+      ExperimentService -> GraphStore : insertExperiment(node)
+    end
+    ExperimentService --> UI : number imported
+  end
+end
+@enduml
+
+@startuml SD-07_view_graph
+skinparam shadowing false
+skinparam monochrome true
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+title SD-07 View experiment graph (UC-07)
+autonumber
+actor Researcher
+boundary "Web UI" as UI
+participant ExperimentService
+participant GraphStore
+participant ExperimentGraph
+
+Researcher -> UI : open experiment tree
+UI -> ExperimentService : listExperiments(projectId)
+activate ExperimentService
+ExperimentService -> GraphStore : loadGraph(projectId)
+GraphStore --> ExperimentService : graph
+ExperimentService -> ExperimentGraph : roots()
+ExperimentService --> UI : experiments and links
+deactivate ExperimentService
+alt project has no experiments
+  UI --> Researcher : "No experiments yet" + create button (UC-01)
+else has experiments
+  UI --> Researcher : tree: code, title, status colour, chosen metric
+  Researcher -> UI : zoom in / out (handled in the UI)
+  Researcher -> UI : click a node
+  UI -> ExperimentService : getExperiment(id)
+  ExperimentService -> ExperimentGraph : ancestors(id)
+  ExperimentService --> UI : summary + path
+  UI --> Researcher : path highlighted, summary with link (UC-04)
+end
+@enduml
+
+@startuml SD-08_delete_experiment
+skinparam shadowing false
+skinparam monochrome true
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+title SD-08 Delete experiment (UC-08)
+autonumber
+actor Researcher
+boundary "Web UI" as UI
+participant ExperimentService
+participant GraphStore
+participant ExperimentGraph
+participant NodeStorageRepository
+
+Researcher -> UI : delete experiment
+UI --> Researcher : confirm? (cannot be undone)
+alt researcher cancels
+  UI --> Researcher : nothing changed
+else confirms
+  UI -> ExperimentService : deleteExperiment(id)
+  activate ExperimentService
+  ExperimentService -> GraphStore : loadGraph(projectId)
+  ExperimentService -> ExperimentGraph : getById(id)
+  alt already deleted
+    ExperimentService --> UI : "Experiment not found"
+  else found
+    ExperimentService -> ExperimentGraph : remove(id)
+    note right : children are detached and kept
+    ExperimentService -> GraphStore : deleteExperiment(id)
+    GraphStore -> NodeStorageRepository : deleteExperimentFiles(projectSlug, code)
+    ExperimentService --> UI : deleted
+    UI --> Researcher : graph redrawn, children kept
+  end
+  deactivate ExperimentService
+end
+@enduml
+
+@startuml SD-09_compare
+skinparam shadowing false
+skinparam monochrome true
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+title SD-09 Compare experiments (UC-09)
+autonumber
+actor Researcher
+boundary "Web UI" as UI
+participant ExperimentService
+
+Researcher -> UI : open Compare, pick experiments
+alt fewer than two picked
+  UI --> Researcher : "Select at least two experiments"
+else 2 to 4 picked
+  loop each picked experiment
+    UI -> ExperimentService : getExperiment(id)
+    ExperimentService --> UI : parameters and results
+  end
+  UI --> Researcher : side by side, differences and best\nvalue per metric marked, metric charts
+  opt show only differences
+    Researcher -> UI : show only differences
+    UI --> Researcher : matching rows hidden
+  end
+end
+note over UI : The side-by-side view is built in the UI (03, use case coverage).
+@enduml
