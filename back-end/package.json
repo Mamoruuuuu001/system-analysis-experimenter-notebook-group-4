@@ -3,18 +3,44 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
+    "dev": "nodemon --watch src --ext ts --exec \"tsx src/server.ts\"",
+    "start": "tsx src/server.ts",
     "build": "tsc --noEmit",
-    "test": "playwright test"
+    "test": "playwright test",
+    "db:migrate": "prisma migrate dev",
+    "db:generate": "prisma generate",
+    "db:seed": "tsx prisma/seed.ts",
+    "db:reset": "prisma migrate reset --force",
+    "demo": "tsx prisma/demo-cat-dog.ts",
+    "sync-files": "tsx prisma/sync-files.ts"
+  },
+  "prisma": {
+    "seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
+    "@prisma/client": "^5.22.0",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
     "js-yaml": "^5.6.0",
-    "nanoid": "^6.0.2"
+    "multer": "^2.5.0",
+    "nanoid": "^6.0.2",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
     "@types/js-yaml": "^4.0.9",
+    "@types/multer": "^2.3.0",
     "@types/node": "^24.19.5",
+    "nodemon": "^3.1.14",
+    "prisma": "^5.22.0",
+    "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   }
 }

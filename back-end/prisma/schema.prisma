@@ -1,0 +1,103 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum NodeStatus {
+  PLANNED
+  IN_PROGRESS
+  COMPLETED
+  PAUSED
+  ABANDONED
+}
+
+enum UserRole {
+  student
+  staff
+  professor
+}
+
+model User {
+  id           String    @id @default(cuid())
+  name         String
+  email        String    @unique
+  studentId    String?
+  role         UserRole  @default(student)
+  passwordHash String
+  createdAt    DateTime  @default(now())
+  /// notification + bot-command preferences (see services/settingsService.ts)
+  settings     Json?
+  /// Telegram bot token; never returned by the API
+  telegramToken   String?  @db.Text
+  telegramBotName String?
+  /// allowed chats: [{ id, label }]
+  telegramChats   Json?
+  projects     Project[]
+}
+
+model Project {
+  id          String       @id @default(cuid())
+  slug        String       @unique
+  name        String
+  description String       @db.Text
+  color       String       @default("#4f46e5")
+  dueDate     DateTime?
+  /// file name under storage/uploads/covers
+  coverImage  String?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  /// next per-project experiment sequence number (exp-001, exp-002, ...)
+  nextSeq     Int          @default(1)
+  ownerId     String
+  owner       User         @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  experiments Experiment[]
+
+  @@index([ownerId])
+}
+
+model Experiment {
+  id          String           @id
+  projectId   String
+  project     Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  code        String
+  seq         Int
+  title       String
+  status      NodeStatus       @default(PLANNED)
+  algorithm   String           @default("")
+  version     String           @default("")
+  seed        Int?
+  assignee    String           @default("")
+  progress    Int?
+  notes       String           @db.LongText
+  parameters  Json
+  metrics     Json
+  interim     Boolean          @default(false)
+  tables      Json
+  attachments Json
+  createdAt   DateTime         @default(now())
+  executedAt  DateTime?
+  completedAt DateTime?
+  updatedAt   DateTime         @updatedAt
+  parentEdges ExperimentEdge[] @relation("ChildEdges")
+  childEdges  ExperimentEdge[] @relation("ParentEdges")
+
+  @@unique([projectId, code])
+  @@index([projectId, status])
+}
+
+/// Directed edge parent -> child. `id` (autoincrement) preserves parent order (first parent = primary).
+model ExperimentEdge {
+  id        Int        @id @default(autoincrement())
+  parentId  String
+  childId   String
+  parent    Experiment @relation("ParentEdges", fields: [parentId], references: [id], onDelete: Cascade)
+  child     Experiment @relation("ChildEdges", fields: [childId], references: [id], onDelete: Cascade)
+  createdAt DateTime   @default(now())
+
+  @@unique([parentId, childId])
+  @@index([childId])
+}
