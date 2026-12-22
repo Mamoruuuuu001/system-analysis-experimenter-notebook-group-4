@@ -1,0 +1,20 @@
+{
+  "name": "experiment-notebook-back-end",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit",
+    "test": "playwright test"
+  },
+  "dependencies": {
+    "js-yaml": "^5.6.0",
+    "nanoid": "^6.0.2"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^24.19.5",
+    "typescript": "^7.0.2"
+  }
+}
