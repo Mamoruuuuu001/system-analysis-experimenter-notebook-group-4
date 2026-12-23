@@ -40,47 +40,72 @@ The design in `design/` is the source of truth; `AGENTS.md` is the contract for 
 | `m3-domain-verified` | Domain layer and its tests |
 | `m4-final-submission` | Services, API, user interface and end-to-end tests |
 
-## Requirements
+## Install
+
+Do this once.
+
+### 1. Requirements
 
 - Node.js 22 or newer
 - MySQL 8 or newer, running locally
 
-## Run the application
+### 2. Get the code
 
-1. Back end:
+```bash
+git clone https://github.com/Mamoruuuuu001/system-analysis-experimenter-notebook-group-4.git
+cd system-analysis-experimenter-notebook-group-4
+```
 
-   ```bash
-   cd back-end
-   npm install
-   cp .env.example .env
-   ```
+### 3. Install the back end
 
-   In `.env`, set `DATABASE_URL` to a local database, for example
-   `mysql://root@127.0.0.1:3306/experiment_notebook_group4`. Then:
+```bash
+cd back-end
+npm install
+cp .env.example .env
+```
 
-   ```bash
-   npx prisma migrate dev
-   npm run db:seed
-   npm run dev
-   ```
+Open `back-end/.env` and set `DATABASE_URL` to your local MySQL user, password and a database name, for example
+`mysql://root@127.0.0.1:3306/experiment_notebook_group4` for a `root` user without a password. The next command creates the database if it does not exist.
 
-   The API runs on http://localhost:5050/api. `npm run db:seed` **wipes** the database and inserts one sample project, "Cat and Dog Classification"; restart the back end after seeding.
+```bash
+npx prisma migrate dev
+npm run db:seed
+```
 
-2. Front end, in a second terminal:
+`npm run db:seed` inserts one sample project, "Cat and Dog Classification". It **wipes** the database first, so do not run it again once you have your own data.
 
-   ```bash
-   cd front-end
-   npm install
-   npm run dev
-   ```
+### 4. Install the front end
 
-   Open http://localhost:5180.
+```bash
+cd ../front-end
+npm install
+```
+
+## Run
+
+Do this every time. MySQL must be running. Use two terminals, both starting in the repository folder.
+
+**Terminal 1, back end** (API on http://localhost:5050/api):
+
+```bash
+cd back-end
+npm run dev
+```
+
+**Terminal 2, front end:**
+
+```bash
+cd front-end
+npm run dev
+```
+
+Open http://localhost:5180. There is no login. Press `Ctrl+C` in each terminal to stop.
 
 Each experiment is also written as `<code>.json` and a readable `<code>.md` under `back-end/storage/projects/<project-slug>/`.
 
 ## Tests
 
-**Domain tests** (state machine, branching, cycle guard, search, file round-trip). They need no browser, server or database:
+**Domain tests** (state machine, branching, cycle guard, search, file round-trip). They need no browser, server or database, only the installed back end:
 
 ```bash
 cd back-end
@@ -89,10 +114,17 @@ npm test
 
 **End-to-end tests** for TC-01 to TC-10. They start their own back end (port 5151) and front end (port 5181) against a separate database: the name in `back-end/.env` with `_test` added, rebuilt before every run. They refuse to run against a database that is not local or whose name does not end in `_test`. MySQL must be running.
 
+Install once:
+
 ```bash
 cd tests
 npm install
 npx playwright install chromium
+```
+
+Run, from the `tests` folder:
+
+```bash
 npx playwright test
 ```
 
